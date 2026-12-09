@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): key hints for the Photographer tag setup page.
 package com.voxivoid.recipelab;
 
 import java.util.ArrayList;

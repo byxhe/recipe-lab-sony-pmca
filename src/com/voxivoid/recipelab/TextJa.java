@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): strings for the Photographer tag and its setup page.
 package com.voxivoid.recipelab;
 
 /**

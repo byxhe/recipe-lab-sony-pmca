@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): adds the "Photographer tag" item to the app menu.
 package com.voxivoid.recipelab;
 
 import com.voxivoid.recipelab.transfer.Protocol;

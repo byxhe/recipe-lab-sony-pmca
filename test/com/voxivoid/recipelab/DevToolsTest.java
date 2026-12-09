@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): expects the new "Photographer tag" menu item.
 package com.voxivoid.recipelab;
 
 import static org.junit.jupiter.api.Assertions.*;

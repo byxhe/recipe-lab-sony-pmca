@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): covers the Photographer tag setup key hints.
 package com.voxivoid.recipelab;
 
 import static org.junit.jupiter.api.Assertions.*;

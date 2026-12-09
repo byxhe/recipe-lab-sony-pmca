@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): writes the recipe name as the Photographer after a recipe write, and adds the Photographer tag setup page.
 package com.voxivoid.recipelab;
 
 import android.app.Activity;

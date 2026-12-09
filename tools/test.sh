@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Modified for RecipeLab Plus (2026-12): adds ArtistSlots.java to the test build.
 # Unit tests: the CI gate `test`, and how to run them locally.
 #
 # Compiles the camera-free classes (the UNITS below) against a plain JDK -- no SDK, no NDK, no android.jar --

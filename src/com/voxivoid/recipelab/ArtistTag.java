@@ -1,3 +1,5 @@
+// Added for RecipeLab Plus (2026-12), GPL-3.0: records the applied recipe name as the Photographer and switches Write Copyright Info on.
+// Not part of the original voxivoid/recipe-lab-sony-pmca.
 package com.voxivoid.recipelab;
 
 /**

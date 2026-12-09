@@ -1,3 +1,4 @@
+// Modified for RecipeLab Plus (2026-12): reads the EXIF Artist of a JPEG (slot hint).
 package com.voxivoid.recipelab;
 
 import java.io.File;

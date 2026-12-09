@@ -1,3 +1,5 @@
+// Added for RecipeLab Plus (2026-12), GPL-3.0: finds and writes the Photographer / Write Copyright Info slots per camera body.
+// Not part of the original voxivoid/recipe-lab-sony-pmca.
 package com.voxivoid.recipelab;
 
 import java.io.DataInputStream;
