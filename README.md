@@ -42,6 +42,8 @@ RecipeLab Plus is based on [voxivoid/recipe-lab-sony-pmca](https://github.com/vo
 
 This is an **unofficial personal modification, not affiliated with recipelab.io**.
 
+Korean: [README.ko.md](README.ko.md) (한국어, RecipeLab Plus only).
+
 The added ArtistTag feature writes the applied recipe name into the camera's Photographer field (EXIF Artist) and switches on "Write Copyright Info". It runs after a successful recipe write, before the camera settings are synchronized; failures appear in the result message. The tag uses the `Recipe Lab: ` prefix, includes ` (edited)` for edited recipes, and is limited to printable ASCII within the camera's field size. Applying a recipe replaces the existing Photographer value.
 
 **Finding the slots on your body (app menu → Photographer tag).** Where a camera keeps the Photographer text differs per body, so the app finds it on the camera itself. Every scan only *reads* the settings store; nothing is written until you confirm, and even then only the per-model file on the card is written.
