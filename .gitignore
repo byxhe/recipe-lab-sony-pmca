@@ -9,3 +9,12 @@ debug.keystore
 jni/platform/errno.h.updater_only
 .idea/
 *.iml
+
+# Local signing material, credentials, and generated artifacts
+*.idsig
+.env
+.env.*
+*.key
+*.pem
+tokens/
+keys/

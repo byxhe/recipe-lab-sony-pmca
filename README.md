@@ -36,6 +36,18 @@
 
 ---
 
+## RecipeLab Plus
+
+RecipeLab Plus is based on [voxivoid/recipe-lab-sony-pmca](https://github.com/voxivoid/recipe-lab-sony-pmca), created by voxivoid and licensed under [GPL-3.0](LICENSE). The original license and author credits are retained.
+
+This is an **unofficial personal modification, not affiliated with recipelab.io**.
+
+The added ArtistTag feature writes the applied recipe name into the camera's EXIF Artist (Photographer) slot and enables copyright-information writing on the **Sony ILCE-6500**. It runs after a successful recipe write, before the camera settings are synchronized; failures appear in the result message. Other camera models are left unchanged. The tag uses the `Recipe Lab: ` prefix, includes ` (edited)` for edited recipes, and is limited to printable ASCII within the camera's field size. Applying a recipe replaces the existing Photographer value.
+
+The upstream links below still refer to the original project and its downloads; they do not contain this modification.
+
+---
+
 **Contents**
 
 - [What it is](#what-it-is)
