@@ -1065,10 +1065,26 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
             ArtistSlots.Result result = null; String problem = null; int next = stepWas;
             try {
                 long t0 = SystemClock.uptimeMillis();
-                TreeMap<Integer, byte[]> all = before != null ? ArtistSlots.rescan(store, before.keySet(), progress) : ArtistSlots.scan(store, progress);
+                List<String> scanLog = new ArrayList<String>();
+                TreeMap<Integer, byte[]> all = null;
+                String artist = from == ArtistSlots.STEP_START ? recentArtist() : null;
+                if (from == ArtistSlots.STEP_START) {            // the known Copyright Info ids first: the usual case, in well under a second
+                    TreeMap<Integer, byte[]> quick = ArtistSlots.quickScan(store);
+                    ArtistSlots.Result q = ArtistSlots.byPattern(quick, artist);
+                    log(CardLog.INFO, "artist quick read: " + quick.size() + " slots in " + (SystemClock.uptimeMillis() - t0) + " ms, "
+                        + (q.found != null ? String.valueOf(q.found) : q.count + " sets"));
+                    for (String line : ArtistSlots.nearKnown(quick)) log(CardLog.INFO, "artist   " + line);
+                    if (q.found != null) { all = quick; result = q; }
+                }
+                if (all == null) all = before != null ? ArtistSlots.rescan(store, before.keySet(), progress)
+                    : ArtistSlots.scan(store, progress, scanLog, ArtistSlots.SYSTEM_CLOCK);
+                for (String line : scanLog) log(CardLog.INFO, "artist   " + line);
                 if (all == null) problem = Lang.t("artist_stopped");
                 else if (from == ArtistSlots.STEP_START) {
-                    result = ArtistSlots.byPattern(all, recentArtist());
+                    if (result == null) {
+                        result = ArtistSlots.byPattern(all, artist);
+                        for (String line : ArtistSlots.nearKnown(all)) log(CardLog.INFO, "artist   " + line);
+                    }
                     next = result.found != null ? ArtistSlots.STEP_CONFIRM : ArtistSlots.STEP_NONE;
                 } else if (from == ArtistSlots.STEP_NONE) {
                     OutputStream o = new BufferedOutputStream(new FileOutputStream(artistBeforeFile()));

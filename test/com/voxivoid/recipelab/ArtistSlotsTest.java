@@ -62,8 +62,13 @@ class ArtistSlotsTest {
         assertTrue(ArtistSlots.isText(new byte[47]), "an empty field is text");
         assertEquals("abc", ArtistSlots.text(text("abc", 8)));
         assertFalse(ArtistSlots.isText(new byte[] { 'a', 'b' }), "no NUL");
-        assertFalse(ArtistSlots.isText(new byte[] { 'a', 0, 'b', 0 }), "bytes after the NUL");
+        assertTrue(ArtistSlots.isText(new byte[] { 'a', 0, 'b', 7 }), "what follows the NUL is left over, not looked at");
+        assertEquals("a", ArtistSlots.text(new byte[] { 'a', 0, 'b', 7 }));
+        assertTrue(ArtistSlots.isText(new byte[] { (byte) 0xff, (byte) 0xff, (byte) 0xff }), "a field never written");
+        assertEquals("", ArtistSlots.text(new byte[] { (byte) 0xff, (byte) 0xff, (byte) 0xff }));
+        assertFalse(ArtistSlots.isText(new byte[] { 'a', 'b' }), "no NUL at all");
         assertFalse(ArtistSlots.isText(new byte[] { 'a', 7, 0 }), "a control byte");
+        assertFalse(ArtistSlots.isText(new byte[] { (byte) 0xff, 0, 0 }), "a non-ASCII byte before the NUL");
         assertFalse(ArtistSlots.isText(new byte[] { 0 }), "one byte is a switch, not text");
     }
 
@@ -84,18 +89,136 @@ class ArtistSlotsTest {
         assertEquals(COPY, r.found.copy, "the 46-byte slot nearby, empty as well");
     }
 
-    @Test void patternWithoutACopyLeavesItOut() {
+    @Test void patternNeedsTheCopy() {
         TreeMap<Integer, byte[]> m = a6500("Jane", 2, true);
         m.remove(COPY);
         ArtistSlots.Result r = ArtistSlots.byPattern(m, null);
+        assertNull(r.found, "a 47-byte text slot with a switch is not enough: the 46-byte copy must be near");
+        assertEquals(0, r.count);
+        assertEquals("no 46-byte text slot within 32 ids", ArtistSlots.whyNot(m, P));
+    }
+
+    @Test void theCopyIsThe46ByteSlotEvenWhenTheHolderHoldsTheSameText() {
+        TreeMap<Integer, byte[]> m = a6500("Jane", 1, false);   // switch off: the copy is still empty
+        m.put(0x010713e4, text("Jane", 47));                   // the copyright holder holds the same name
+        ArtistSlots.Result r = ArtistSlots.byPattern(m, null);
         assertNotNull(r.found);
-        assertFalse(r.found.hasCopy(), "the 47-byte holder slot is no copy: it does not hold the same text and is not 46 bytes");
+        assertEquals(COPY, r.found.copy);
+    }
+
+    /**
+     * The ILCE-6500 as a scan meets it (card log of 1.17.0-dev.6: "artist scan 0: 24815 slots in 37020 ms, 0 sets"):
+     * group 0x107 answers up to its known end, then nothing for more than a run of missing ids, then the Copyright Info
+     * slots at their real ids — the Photographer EMPTY, the switch off, and the fields holding what an earlier, longer
+     * text left behind the NUL.
+     */
+    private static Map<Integer, byte[]> realA6500(boolean leftovers) {
+        Map<Integer, byte[]> m = new HashMap<Integer, byte[]>();
+        for (int lo = 0; lo <= 0xe0e; lo++) m.put(0x01070000 | lo, new byte[] { (byte) (lo % 3) });
+        for (int lo = 0x13d0; lo < 0x1400; lo++) m.put(0x01070000 | lo, new byte[] { 0, 0 });
+        byte[] p = new byte[47], c = new byte[46], holder = new byte[47];
+        if (leftovers) {                                       // "ZZRECIPE" cleared by a NUL at its start only
+            byte[] z = "\0ZRECIPE".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(z, 0, p, 0, z.length); System.arraycopy(z, 0, c, 0, z.length);
+        }
+        m.put(P, p);
+        m.put(SW, new byte[] { 1 });
+        m.put(0x010713e4, holder);
+        m.put(0x010713e5, new byte[] { 0, 0, 0, 0 });
+        m.put(COPY, c);
+        m.put(0x00020001, new byte[] { 1 });
+        m.put(0x00030010, new byte[47]);                       // a 47-byte empty slot elsewhere, no switch after it
+        m.put(0x00030011, new byte[] { 7 });
+        return m;
+    }
+
+    private static ArtistSlots.Store storeOf(final Map<Integer, byte[]> m, final int[] reads) {
+        return new ArtistSlots.Store() { public byte[] read(int id) { if (reads != null) reads[0]++; return m.get(id); } };
+    }
+
+    @Test void anEmptyPhotographerAtTheRealIdsIsFoundAsExactlyOneSet() {
+        for (boolean leftovers : new boolean[] { false, true }) {
+            TreeMap<Integer, byte[]> all = ArtistSlots.scan(storeOf(realA6500(leftovers), null), null);
+            assertTrue(all.containsKey(P), "the scan reaches 0x010713e2 past the gap after the known end");
+            ArtistSlots.Result r = ArtistSlots.byPattern(all, null);
+            assertEquals(1, r.count, "leftovers " + leftovers);
+            assertNotNull(r.found);
+            assertEquals(P, r.found.photographer); assertEquals(47, r.found.photographerSize);
+            assertEquals(COPY, r.found.copy); assertEquals(46, r.found.copySize);
+            assertEquals(SW, r.found.sw); assertEquals(ArtistSlots.SWITCH_ON, r.found.on);
+            assertEquals("", r.found.text);
+            assertTrue(r.found.sameIds(ArtistSlots.BUILT_IN[0]), "the built-in ILCE-6500 ids");
+        }
+    }
+
+    @Test void theQuickReadFindsTheRealIdsWithoutAFullScan() {
+        int[] reads = { 0 };
+        TreeMap<Integer, byte[]> quick = ArtistSlots.quickScan(storeOf(realA6500(true), reads));
+        assertTrue(reads[0] <= 2 * ArtistSlots.QUICK + 1, "only the ids around the known Photographer: " + reads[0]);
+        ArtistSlots.Result r = ArtistSlots.byPattern(quick, null);
+        assertNotNull(r.found);
+        assertTrue(r.found.sameIds(ArtistSlots.BUILT_IN[0]));
+        assertNull(ArtistSlots.byPattern(ArtistSlots.quickScan(storeOf(new HashMap<Integer, byte[]>(), null)), null).found, "another body: nothing there");
+    }
+
+    @Test void randomSlotsAreStillRejected() {
+        TreeMap<Integer, byte[]> m = new TreeMap<Integer, byte[]>();
+        java.util.Random rnd = new java.util.Random(42);
+        for (int i = 0; i < 4000; i++) {
+            int id = 0x00500000 | i;
+            byte[] v = new byte[i % 5 == 0 ? 47 : i % 5 == 1 ? 1 : i % 5 == 2 ? 46 : 1 + rnd.nextInt(60)];
+            rnd.nextBytes(v);
+            if (v.length == 1) v[0] = (byte) (1 + rnd.nextInt(2));      // every 1-byte slot looks like a switch
+            m.put(id, v);
+        }
+        assertEquals(0, ArtistSlots.byPattern(m, null).count, "random 47/46-byte bytes are not text fields");
+        TreeMap<Integer, byte[]> e = new TreeMap<Integer, byte[]>();
+        e.put(0x00500000, new byte[47]); e.put(0x00500001, new byte[] { 3 }); e.put(0x00500005, new byte[46]);
+        assertEquals("no switch at 00500001: value 3", ArtistSlots.whyNot(e, 0x00500000));
+        e.put(0x00500001, new byte[] { 1, 0 });
+        assertEquals("no switch at 00500001: 2 bytes", ArtistSlots.whyNot(e, 0x00500000));
+        e.put(0x00500001, new byte[] { 2 });
+        assertNull(ArtistSlots.whyNot(e, 0x00500000));
+        e.put(0x00500000, new byte[] { 'a', 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        assertEquals("not text: byte 09 at 1", ArtistSlots.whyNot(e, 0x00500000));
+        assertEquals("not read", ArtistSlots.whyNot(e, 0x00600000));
+        e.put(0x00500000, new byte[46]);
+        assertEquals("46 bytes, not 47", ArtistSlots.whyNot(e, 0x00500000));
+    }
+
+    @Test void theScanLogSaysWhatWasReadAndWhy() {
+        List<String> log = new ArrayList<String>();
+        final long[] now = { 0 };
+        TreeMap<Integer, byte[]> all = ArtistSlots.scan(storeOf(realA6500(false), null), null, log, new ArtistSlots.Clock() { public long ms() { return now[0] += 5; } });
+        assertEquals(ArtistSlots.GROUP.length, log.size(), "one line per group");
+        assertTrue(log.get(0).startsWith("group 0107: read 01070000.."), "the Copyright Info group first: " + log.get(0));
+        assertTrue(log.get(0).contains(" 01070000..010713ff, 5 ms"), log.get(0));
+        assertTrue(log.get(1).contains(" 0 slots") || log.get(1).contains(" slots "), log.get(1));
+        List<String> near = ArtistSlots.nearKnown(all);
+        String text = near.toString();
+        assertTrue(text.contains("candidate 010713e2: fits [47] 00 00"), text);
+        assertTrue(text.contains("candidate 010713e4: no switch at 010713e5: 4 bytes"), text);
+        assertTrue(text.contains("switch 010713e3: [1] 01"), text);
+        assertTrue(text.contains("copy 010713ee: [46] 00"), text);
+        String gone = ArtistSlots.nearKnown(new TreeMap<Integer, byte[]>()).toString();
+        assertTrue(gone.contains("candidate 010713e2: not read (not read)"), gone);
+    }
+
+    @Test void theScanReachesTheBuiltInIdsPastTheKnownEnd() {
+        int k = -1;
+        for (int i = 0; i < ArtistSlots.GROUP.length; i++) if (ArtistSlots.GROUP[i] == 0x107) k = i;
+        assertEquals(0x13ee + ArtistSlots.NEAR, ArtistSlots.groupEnd(k));
+        assertEquals(k, ArtistSlots.groupOrder()[0]);
+        int[] order = ArtistSlots.groupOrder().clone();
+        Arrays.sort(order);
+        for (int i = 0; i < order.length; i++) assertEquals(i, order[i], "every group once");
     }
 
     @Test void twoSetsAreAmbiguousUntilAPhotoArtistTellsThem() {
         TreeMap<Integer, byte[]> m = a6500("Jane", 2, true);
         m.put(0x00050100, text("Someone", 47));
         m.put(0x00050101, new byte[] { 1 });
+        m.put(0x00050108, text("", 46));
         ArtistSlots.Result r = ArtistSlots.byPattern(m, null);
         assertNull(r.found); assertEquals(2, r.count); assertTrue(r.ambiguous());
         ArtistSlots.Result a = ArtistSlots.byPattern(m, "Jane");
@@ -283,6 +406,11 @@ class ArtistSlotsTest {
             assertTrue(l.length >= 2, "step " + step);
             for (String[] line : l) { assertEquals(2, line.length); assertNotNull(line[0]); assertNotNull(line[1]); }
         }
+        String start = Arrays.deepToString(ArtistSlots.page(ArtistSlots.STEP_START, "ILCE-6500", ArtistSlots.lookup("ILCE-6500", null), null, 0, 0, 0, 0, null));
+        assertTrue(start.contains(Lang.t("artist_ready")) && start.contains(Lang.t("artist_recheck")) && start.contains(Lang.t("artist_how_known")), start);
+        assertFalse(start.contains(Lang.t("artist_start_1")), "a body with built-in ids is not asked to scan");
+        String fresh = Arrays.deepToString(ArtistSlots.page(ArtistSlots.STEP_START, "ILCE-6000", null, null, 0, 0, 0, 0, null));
+        assertTrue(fresh.contains(Lang.t("artist_start_1")) && !fresh.contains(Lang.t("artist_ready")), fresh);
         String[][] c = ArtistSlots.page(ArtistSlots.STEP_CONFIRM, "ILCE-6500", null, f, 1, 0, 0, 0, null);
         String all = Arrays.deepToString(c);
         assertTrue(all.contains("010713e2") && all.contains("010713ee") && all.contains("010713e3") && all.contains("47 bytes") && all.contains("46 bytes"), all);

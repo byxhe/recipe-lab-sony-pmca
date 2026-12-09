@@ -472,6 +472,8 @@ final class TextZhHans {
         { "artist_none", "无" },
         { "artist_start_1", "按中键：应用会自己查找摄影师的位置" },
         { "artist_read_only", "只读：查找时不会写入任何内容" },
+        { "artist_ready", "这台相机的位置已经知道：不需要查找" },
+        { "artist_recheck", "按中键只是重新检查：只读" },
         { "artist_scanning", "扫描中" },
         { "artist_progress", "%1$d%%  ·  %2$d 个位置" },
         { "artist_found_by", "查找方式" },

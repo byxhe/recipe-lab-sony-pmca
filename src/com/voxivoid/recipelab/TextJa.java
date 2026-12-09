@@ -474,6 +474,8 @@ final class TextJa {
         { "artist_none", "なし" },
         { "artist_start_1", "中央ボタン：アプリが撮影者のスロットを自動で探します" },
         { "artist_read_only", "読み取りのみ：探している間は何も書き込みません" },
+        { "artist_ready", "このカメラのスロットは既に分かっています：探す必要はありません" },
+        { "artist_recheck", "中央ボタンは確認し直すだけです（読み取りのみ）" },
         { "artist_scanning", "スキャン中" },
         { "artist_progress", "%1$d%%  ·  %2$d スロット" },
         { "artist_found_by", "見つけ方" },

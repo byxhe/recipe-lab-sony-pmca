@@ -20,9 +20,11 @@ import java.util.TreeMap;
  *
  * Finding them only ever reads the settings store. Three ways, lightest first:
  * <ol>
- *   <li><b>automatic</b>: one scan of the known groups, looking for the shape seen on the ILCE-6500 — a 47-byte
- *       NUL-terminated ASCII slot, a 1-byte switch (1 or 2) right after it, a 46-byte copy nearby. When a recent photo
- *       on the card carries an EXIF Artist, the slots holding that exact text narrow it down;</li>
+ *   <li><b>automatic</b>: first a quick read of the Copyright Info ids known from other bodies, then (when that finds
+ *       nothing) one scan of the known groups, looking for the shape seen on the ILCE-6500 — a 47-byte text field
+ *       (printable ASCII up to a NUL, possibly empty, whatever is left after the NUL), a 1-byte switch (1 or 2) right
+ *       after it, a 46-byte text field (the copy) nearby. When a recent photo on the card carries an EXIF Artist, the
+ *       slots holding that exact text narrow it down;</li>
  *   <li><b>one toggle</b>: a scan, the person switches Write Copyright Info once in the camera menu, a second scan; the
  *       1-byte slot that changed is the switch, and the text slots next to it are the Photographer and its copy;</li>
  *   <li><b>marker</b> (last resort): the person types {@link #MARKER} as the Photographer; the slot holding it, in any
@@ -227,27 +229,83 @@ final class ArtistSlots {
      */
     static final int MISS_RUN = 0x400;
 
+    /**
+     * The last id of group {@code k} a scan reads at least: its known end, and past it every built-in body's slots
+     * (+{@link #NEAR}) in that group, so a gap of missing ids before them never stops the scan short.
+     */
+    static int groupEnd(int k) {
+        int end = END[k];
+        for (Slots s : BUILT_IN)
+            for (int id : new int[] { s.photographer, s.copy, s.sw })
+                if (id != 0 && id >>> 16 == GROUP[k]) end = Math.max(end, Math.min(0xffff, (id & 0xffff) + NEAR));
+        return end;
+    }
+
     /** the ids a full scan reads at least (every known range); the progress is measured against it */
-    static int scanSize() { int n = 0; for (int e : END) n += e + 1; return n; }
+    static int scanSize() { int n = 0; for (int k = 0; k < GROUP.length; k++) n += groupEnd(k) + 1; return n; }
+
+    /** a clock for the per-group times of the scan log (tests pass a fake one) */
+    interface Clock { long ms(); }
+
+    static final Clock SYSTEM_CLOCK = new Clock() { public long ms() { return System.nanoTime() / 1000000L; } };
+
+    /** the scan with no log */
+    static TreeMap<Integer, byte[]> scan(Store store, Progress p) { return scan(store, p, null, SYSTEM_CLOCK); }
 
     /**
-     * Every readable slot of the known groups, by id; null when cancelled. Each group is read from 0 to its known end,
-     * then on while slots keep answering — until {@link #MISS_RUN} ids in a row are missing.
+     * Every readable slot of the known groups, by id; null when cancelled. Each group is read from 0 to
+     * {@link #groupEnd}, then on while slots keep answering — until {@link #MISS_RUN} ids in a row are missing. The
+     * group holding the built-in bodies' Copyright Info slots is read first. {@code log} (null: none) gets one line per
+     * group: the ids read, the first and last that answered, how many did, and the time it took.
      */
-    static TreeMap<Integer, byte[]> scan(Store store, Progress p) {
+    static TreeMap<Integer, byte[]> scan(Store store, Progress p, List<String> log, Clock clock) {
         TreeMap<Integer, byte[]> all = new TreeMap<Integer, byte[]>();
         int total = scanSize(), done = 0;
-        for (int k = 0; k < GROUP.length; k++) {
+        for (int k : groupOrder()) {
             if (p != null && p.cancelled()) return null;
-            int miss = 0;
-            for (int lo = 0; lo <= 0xffff && (lo <= END[k] || miss < MISS_RUN); lo++) {
+            long t0 = clock.ms();
+            int miss = 0, end = groupEnd(k), lo = 0, first = -1, last = -1, n = 0;
+            for (; lo <= 0xffff && (lo <= end || miss < MISS_RUN); lo++) {
                 int id = GROUP[k] << 16 | lo;
                 byte[] v = store.read(id);
-                if (v != null) { all.put(id, v); miss = 0; } else miss++;
+                if (v != null) { all.put(id, v); miss = 0; n++; if (first < 0) first = id; last = id; } else miss++;
             }
-            done += END[k] + 1;
+            if (log != null) log.add("group " + String.format("%04x", GROUP[k]) + ": read " + hex(GROUP[k] << 16) + ".." + hex(GROUP[k] << 16 | (lo - 1))
+                + ", " + n + " slots" + (n == 0 ? "" : " " + hex(first) + ".." + hex(last)) + ", " + (clock.ms() - t0) + " ms");
+            done += end + 1;
             if (p != null) p.at(done, total, all.size());
         }
+        return all;
+    }
+
+    /** the group indexes in scan order: the groups of the built-in bodies' slots first, then the rest as listed */
+    static int[] groupOrder() {
+        int[] out = new int[GROUP.length];
+        boolean[] used = new boolean[GROUP.length];
+        int n = 0;
+        for (Slots s : BUILT_IN)
+            for (int k = 0; k < GROUP.length; k++)
+                if (!used[k] && GROUP[k] == s.photographer >>> 16) { out[n++] = k; used[k] = true; }
+        for (int k = 0; k < GROUP.length; k++) if (!used[k]) out[n++] = k;
+        return out;
+    }
+
+    /** how far around a built-in body's Photographer the quick read goes */
+    static final int QUICK = 0x40;
+
+    /**
+     * The quick read the automatic way tries first: the slots within {@link #QUICK} of every built-in body's
+     * Photographer (the Copyright Info ids seen so far), read-only. Most bodies of a family keep them in one place, so
+     * {@link #byPattern} on this usually answers in well under a second instead of a full scan.
+     */
+    static TreeMap<Integer, byte[]> quickScan(Store store) {
+        TreeMap<Integer, byte[]> all = new TreeMap<Integer, byte[]>();
+        for (Slots s : BUILT_IN)
+            for (int id = s.photographer - QUICK; id <= s.photographer + QUICK; id++) {
+                if (!sameGroup(id, s.photographer) || all.containsKey(id)) continue;
+                byte[] v = store.read(id);
+                if (v != null) all.put(id, v);
+            }
         return all;
     }
 
@@ -266,18 +324,31 @@ final class ArtistSlots {
     }
 
     // ------------------------------------------------------------ what a slot holds
-    /** NUL-terminated printable ASCII: text, then at least one NUL, then only NULs (an empty field is all NULs) */
-    static boolean isText(byte[] v) {
-        if (v == null || v.length < 2 || v[v.length - 1] != 0) return false;
-        int i = 0;
-        while (i < v.length && v[i] != 0) { if (v[i] < 32 || v[i] > 126) return false; i++; }
-        for (; i < v.length; i++) if (v[i] != 0) return false;
-        return true;
+    /**
+     * A text field: printable ASCII (possibly none) up to a NUL; what follows the NUL is not looked at, since the camera
+     * may leave an earlier, longer text behind it when the field is shortened or cleared. A field never written may also
+     * be all 0xFF: that is an empty field too.
+     */
+    static boolean isText(byte[] v) { return whyNotText(v) == null; }
+
+    /** why {@code v} is not a text field ({@link #isText}), or null when it is one */
+    static String whyNotText(byte[] v) {
+        if (v == null) return "missing";
+        if (v.length < 2) return v.length + " bytes";
+        if (erased(v)) return null;
+        for (int i = 0; i < v.length; i++) {
+            if (v[i] == 0) return null;
+            if (v[i] < 32 || v[i] > 126) return "byte " + String.format("%02x", v[i] & 0xff) + " at " + i;
+        }
+        return "no NUL";
     }
 
-    /** the text of a slot {@link #isText} accepts, else null */
+    private static boolean erased(byte[] v) { for (byte x : v) if (x != (byte) 0xff) return false; return true; }
+
+    /** the text of a slot {@link #isText} accepts (up to its first NUL, "" when empty or erased), else null */
     static String text(byte[] v) {
         if (!isText(v)) return null;
+        if (erased(v)) return "";
         int n = 0;
         while (v[n] != 0) n++;
         return new String(v, 0, n);
@@ -336,17 +407,67 @@ final class ArtistSlots {
     }
 
     /**
-     * The automatic way: every 47-byte text slot with a switch right after it, its copy the nearest 46-byte text slot
-     * (one holding the same text first). {@code artist}, an EXIF Artist from a recent photo (null or empty: none), keeps
-     * only the sets whose Photographer holds that text, when any does.
+     * Why the slot {@code id} is not a Photographer by the automatic way's pattern, or null when it is one: a 47-byte
+     * text field (empty is fine), a switch (1 byte, 1 or 2) at {@code id + 1}, and a 46-byte text field within
+     * {@link #NEAR} in the same group (the copy).
+     */
+    static String whyNot(TreeMap<Integer, byte[]> all, int id) {
+        byte[] v = all.get(id);
+        if (v == null) return "not read";
+        if (v.length != PHOTOGRAPHER_SIZE) return v.length + " bytes, not " + PHOTOGRAPHER_SIZE;
+        String t = whyNotText(v);
+        if (t != null) return "not text: " + t;
+        byte[] sw = all.get(id + 1);
+        if (sw == null) return "no switch at " + hex(id + 1) + ": not read";
+        if (sw.length != 1) return "no switch at " + hex(id + 1) + ": " + sw.length + " bytes";
+        if (!isSwitch(sw)) return "no switch at " + hex(id + 1) + ": value " + (sw[0] & 0xff);
+        for (Map.Entry<Integer, byte[]> e : all.subMap(id - NEAR, true, id + NEAR, true).entrySet())
+            if (e.getKey() != id && sameGroup(e.getKey(), id) && e.getValue().length == COPY_SIZE && isText(e.getValue())) return null;
+        return "no " + COPY_SIZE + "-byte text slot within " + NEAR + " ids";
+    }
+
+    /**
+     * For the scan log: every 47-byte slot (and each built-in Photographer id) within {@link #QUICK} of a built-in
+     * body's Photographer, with its bytes in hex and why the pattern takes it or not, then its switch and copy slots.
+     */
+    static List<String> nearKnown(TreeMap<Integer, byte[]> all) {
+        List<String> out = new ArrayList<String>();
+        java.util.TreeSet<Integer> ids = new java.util.TreeSet<Integer>();
+        for (Slots s : BUILT_IN) {
+            ids.add(s.photographer);
+            for (Map.Entry<Integer, byte[]> e : all.subMap(s.photographer - QUICK, true, s.photographer + QUICK, true).entrySet())
+                if (e.getValue().length == PHOTOGRAPHER_SIZE && sameGroup(e.getKey(), s.photographer)) ids.add(e.getKey());
+        }
+        for (int id : ids) {
+            String w = whyNot(all, id);
+            out.add("candidate " + hex(id) + ": " + (w == null ? "fits" : w) + dump(all.get(id)));
+        }
+        for (Slots s : BUILT_IN) {
+            out.add("known " + s.model + " switch " + hex(s.sw) + ":" + dump(all.get(s.sw)));
+            if (s.hasCopy()) out.add("known " + s.model + " copy " + hex(s.copy) + ":" + dump(all.get(s.copy)));
+        }
+        return out;
+    }
+
+    private static String dump(byte[] v) {
+        if (v == null) return " (not read)";
+        StringBuilder b = new StringBuilder(" [" + v.length + "]");
+        for (byte x : v) b.append(' ').append(String.format("%02x", x & 0xff));
+        return b.toString();
+    }
+
+    /**
+     * The automatic way: every slot {@link #whyNot} takes, its copy the nearest 46-byte text slot (one holding the same
+     * text first). {@code artist}, an EXIF Artist from a recent photo (null or empty: none), keeps only the sets whose
+     * Photographer holds that text, when any does.
      */
     static Result byPattern(TreeMap<Integer, byte[]> all, String artist) {
         List<Slots> sets = new ArrayList<Slots>();
         for (Map.Entry<Integer, byte[]> e : all.entrySet()) {
             int id = e.getKey();
-            if (e.getValue().length != PHOTOGRAPHER_SIZE || !isText(e.getValue()) || !isSwitch(all.get(id + 1))) continue;
+            if (e.getValue().length != PHOTOGRAPHER_SIZE || whyNot(all, id) != null) continue;
             Slots s = around(all, id, id + 1, HOW_PATTERN);
-            if (s != null) sets.add(s);
+            if (s != null && s.copySize == COPY_SIZE) sets.add(s);
         }
         if (artist != null && artist.trim().length() > 0) {
             List<Slots> match = new ArrayList<Slots>();
@@ -398,7 +519,7 @@ final class ArtistSlots {
         return out;
     }
 
-    /** a set around a Photographer slot and its switch: the copy is the nearest other text slot, preferring one with the same text, then 46 bytes */
+    /** a set around a Photographer slot and its switch: the copy is the nearest other text slot, preferring 46 bytes, then the same text */
     private static Slots around(TreeMap<Integer, byte[]> all, int photographer, int sw, int how) {
         byte[] p = all.get(photographer);
         if (p == null || !isText(p) && how != HOW_MARKER) return null;
@@ -410,7 +531,7 @@ final class ArtistSlots {
             byte[] v = e.getValue();
             boolean textual = isText(v) || how == HOW_MARKER && holdsMarker(v, MARKER);
             if (!textual || v.length < 8) continue;
-            int sc = (t != null && t.length() > 0 && t.equals(text(v)) ? 4 : 0) + (v.length == COPY_SIZE ? 2 : 0)
+            int sc = (v.length == COPY_SIZE ? 4 : 0) + (t != null && t.length() > 0 && t.equals(text(v)) ? 2 : 0)
                 + (how == HOW_MARKER && holdsMarker(v, MARKER) ? 4 : 0);
             if (sc > score || sc == score && Math.abs(id - photographer) < Math.abs(copy - photographer)) { copy = id; score = sc; }
         }
@@ -484,7 +605,11 @@ final class ArtistSlots {
         switch (step) {
             case STEP_START:
                 l.add(new String[] { Lang.t("artist_now"), current == null ? Lang.t("artist_none") : idsLine(current) });
-                l.add(new String[] { "", Lang.t("artist_start_1") });
+                if (current != null) {                               // built in or saved: ready, a scan is only a re-check
+                    l.add(new String[] { Lang.t("artist_found_by"), how(current.how) });
+                    l.add(new String[] { "", Lang.t("artist_ready") });
+                    l.add(new String[] { "", Lang.t("artist_recheck") });
+                } else l.add(new String[] { "", Lang.t("artist_start_1") });
                 l.add(new String[] { "", Lang.t("artist_read_only") });
                 break;
             case STEP_SCANNING:

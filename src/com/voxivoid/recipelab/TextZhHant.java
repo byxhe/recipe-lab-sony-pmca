@@ -472,6 +472,8 @@ final class TextZhHant {
         { "artist_none", "無" },
         { "artist_start_1", "按中鍵：應用程式會自己尋找攝影師的位置" },
         { "artist_read_only", "唯讀：尋找時不會寫入任何內容" },
+        { "artist_ready", "這台相機的位置已經知道：不需要尋找" },
+        { "artist_recheck", "按中鍵只是重新檢查：唯讀" },
         { "artist_scanning", "掃描中" },
         { "artist_progress", "%1$d%%  ·  %2$d 個位置" },
         { "artist_found_by", "尋找方式" },

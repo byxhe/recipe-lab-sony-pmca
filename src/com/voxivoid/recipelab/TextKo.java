@@ -474,6 +474,8 @@ final class TextKo {
         { "artist_none", "없음" },
         { "artist_start_1", "가운데 버튼: 앱이 사진가 슬롯을 스스로 찾습니다" },
         { "artist_read_only", "읽기만 함: 찾는 동안 아무것도 쓰지 않습니다" },
+        { "artist_ready", "이 카메라의 슬롯은 이미 알고 있습니다: 찾을 필요가 없습니다" },
+        { "artist_recheck", "가운데 버튼은 다시 확인만 합니다(읽기만 함)" },
         { "artist_scanning", "검색 중" },
         { "artist_progress", "%1$d%%  ·  슬롯 %2$d개" },
         { "artist_found_by", "찾은 방법" },

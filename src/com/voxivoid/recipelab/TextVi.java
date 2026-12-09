@@ -474,6 +474,8 @@ final class TextVi {
         { "artist_none", "không có" },
         { "artist_start_1", "Nhấn nút giữa: ứng dụng tự tìm vị trí lưu Nhiếp ảnh gia" },
         { "artist_read_only", "Chỉ đọc: không ghi gì trong lúc tìm" },
+        { "artist_ready", "Đã biết cho máy ảnh này: không cần tìm" },
+        { "artist_recheck", "Nút giữa chỉ kiểm tra lại: chỉ đọc" },
         { "artist_scanning", "đang quét" },
         { "artist_progress", "%1$d%%  ·  %2$d vị trí" },
         { "artist_found_by", "tìm bằng" },

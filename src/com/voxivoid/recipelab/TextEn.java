@@ -314,6 +314,8 @@ final class TextEn {
         { "artist_none", "none" },
         { "artist_start_1", "Press centre: the app looks for the Photographer slots by itself" },
         { "artist_read_only", "Read-only: nothing is written while looking" },
+        { "artist_ready", "Already known for this camera: no scan is needed" },
+        { "artist_recheck", "Centre only re-checks them: a read-only scan" },
         { "artist_scanning", "scanning" },
         { "artist_progress", "%1$d%%  ·  %2$d slots" },
         { "artist_found_by", "found by" },
