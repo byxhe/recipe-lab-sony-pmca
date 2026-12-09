@@ -42,7 +42,17 @@ RecipeLab Plus is based on [voxivoid/recipe-lab-sony-pmca](https://github.com/vo
 
 This is an **unofficial personal modification, not affiliated with recipelab.io**.
 
-The added ArtistTag feature writes the applied recipe name into the camera's EXIF Artist (Photographer) slot and enables copyright-information writing on the **Sony ILCE-6500**. It runs after a successful recipe write, before the camera settings are synchronized; failures appear in the result message. Other camera models are left unchanged. The tag uses the `Recipe Lab: ` prefix, includes ` (edited)` for edited recipes, and is limited to printable ASCII within the camera's field size. Applying a recipe replaces the existing Photographer value.
+The added ArtistTag feature writes the applied recipe name into the camera's Photographer field (EXIF Artist) and switches on "Write Copyright Info". It runs after a successful recipe write, before the camera settings are synchronized; failures appear in the result message. The tag uses the `Recipe Lab: ` prefix, includes ` (edited)` for edited recipes, and is limited to printable ASCII within the camera's field size. Applying a recipe replaces the existing Photographer value.
+
+**Finding the slots on your body (app menu → Photographer tag).** Where a camera keeps the Photographer text differs per body, so the app finds it on the camera itself. Every scan only *reads* the settings store; nothing is written until you confirm, and even then only the per-model file on the card is written.
+
+1. **Automatic.** Press centre: the app scans the known settings groups for the shape seen on the ILCE-6500 — a 47-byte text slot, a 1-byte switch right after it, a 46-byte copy nearby. If a recent photo on the card carries an EXIF Artist, the slots holding that exact text narrow it down. When exactly one match is found it is shown (ids, sizes, current text) and saved only if you confirm.
+2. **One toggle** (if the automatic way finds nothing or several matches). Press centre for a first scan, leave the app, switch *Write Copyright Info* once in the camera's Copyright Info menu, come back and press centre again. The 1-byte slot that changed is the switch; the text slots beside it are the Photographer and its copy. No typing needed.
+3. **Marker** (last resort, left / right on that page). Type `ZZRECIPE` as the Photographer in the camera menu; the app looks for the slot holding it.
+
+Confirmed ids are saved per model in `RECIPLAB/ARTIST.TXT` on the card. The ILCE-6500 is built in (Photographer `0x010713e2` 47 bytes, copy `0x010713ee` 46 bytes, switch `0x010713e3`, on = 2). A model with no saved and no built-in ids is left untouched, and before any write the slot sizes are checked again; a body without a copy slot gets the Photographer and the switch only.
+
+**Share your ids.** If the setup step finds the slots on another body, please open an issue on this fork with the line from `ARTIST.TXT` (model, ids, sizes) and whether the Artist tag then showed up in your photos — confirmed entries can join the built-in table so the next owner of that body needs no setup. Only the ILCE-6500 ids have been confirmed on a real camera so far.
 
 The upstream links below still refer to the original project and its downloads; they do not contain this modification.
 
