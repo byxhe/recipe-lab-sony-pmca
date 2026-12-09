@@ -624,11 +624,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 break;
             }
         }
+        String tagErr = msg == null ? ArtistTag.write(library.get(recipe), edited()) : null;   // RecipeLab Plus: EXIF Artist
         if (written > 0) NativeBackup.sync();                    // Backup_sync_all is void: nothing to catch, nothing to report
         boolean ok = msg == null;
         if (ok) log(CardLog.WRITE, CardLog.written(what, ws));
         if (ok) storeLook();
-        if (ok) msg = Lang.t(n == 1 ? "status_picked_one" : "status_picked_many", n);
+        if (ok) msg = Lang.t(n == 1 ? "status_picked_one" : "status_picked_many", n)
+            + (tagErr == null ? "" : "  (photographer tag: " + tagErr + ")");
         // what was written is now the look: keep it on the chips — re-staging the recipe would drop edits just applied
         // to a built-in one ("Apply only"); after a refusal, the recipe is staged again, ready to retry
         load();
