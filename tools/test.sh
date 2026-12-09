@@ -33,6 +33,7 @@ UNITS=(
   src/com/voxivoid/recipelab/CustomRecipes.java
   src/com/voxivoid/recipelab/CardLog.java
   src/com/voxivoid/recipelab/ExifDates.java
+  src/com/voxivoid/recipelab/ArtistSlots.java
   src/com/voxivoid/recipelab/Dcf.java
   src/com/voxivoid/recipelab/TextFit.java
   src/com/voxivoid/recipelab/RecipeFormat.java

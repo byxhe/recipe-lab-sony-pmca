@@ -61,6 +61,25 @@ final class ExifDates {
         }
     }
 
+    private static final int ARTIST = 0x013B;
+
+    /** RecipeLab Plus: a JPEG's EXIF Artist (IFD0, ASCII), trimmed; null when it has none or it is empty */
+    static String artist(byte[] jpeg) {
+        int tiff = tiffStart(jpeg);
+        if (tiff < 0) return null;
+        boolean le = jpeg[tiff] == 'I';
+        int e = entry(jpeg, tiff + u32(jpeg, tiff + 4, le), ARTIST, le);
+        if (e < 0 || u16(jpeg, e + 2, le) != ASCII) return null;
+        int n = u32(jpeg, e + 4, le);
+        int at = n <= 4 ? e + 8 : tiff + u32(jpeg, e + 8, le);
+        if (n <= 0 || at < 0 || at + n > jpeg.length) return null;
+        int len = 0;
+        while (len < n && jpeg[at + len] != 0) len++;
+        String s;
+        try { s = new String(jpeg, at, len, "US-ASCII").trim(); } catch (java.io.UnsupportedEncodingException x) { return null; }
+        return s.length() == 0 ? null : s;
+    }
+
     /** where the TIFF header of the first APP1 Exif segment starts, or -1 */
     static int tiffStart(byte[] b) {
         if (b.length < 4 || (b[0] & 0xFF) != 0xFF || (b[1] & 0xFF) != 0xD8) return -1;

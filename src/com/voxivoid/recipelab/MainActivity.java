@@ -37,6 +37,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import io.nayuki.qrcodegen.QrCode;
 import static com.voxivoid.recipelab.Keys.*;
@@ -139,7 +140,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     private int probePolls, probeResends;
     private String probeCmd;
     private final Runnable probePoll = new Runnable() { public void run() { probeCheck(); } };
-    private static final int PAGE_ROWS = 0, PAGE_ABOUT = 1, PAGE_TRANSFER = 2;
+    private static final int PAGE_ROWS = 0, PAGE_ABOUT = 1, PAGE_TRANSFER = 2, PAGE_ARTIST = 3;
+    // RecipeLab Plus, the Photographer tag setup (ArtistSlots): its step, what a scan found, and the slots saved per model
+    private int artistStep = ArtistSlots.STEP_START, artistCount, artistDone, artistTotal, artistSlotCount;
+    private ArtistSlots.Slots artistFound;
+    private String artistProblem;
+    private boolean artistBusy;
+    private volatile boolean artistCancel;
+    private List<ArtistSlots.Slots> artistSaved = new ArrayList<ArtistSlots.Slots>();
+    private boolean artistNewerFile;
     private TransferMode transfer;                              // Transfer to phone, while its page is open (null otherwise)
     private boolean transferSync;                               // the page was opened as Sync recipes: same link, its own words
     private Keys.Caps caps = Keys.Caps.UNKNOWN;                 // the shortcut keys this body reports (KeyProbe)
@@ -416,6 +425,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
         super.onResume();
         load();
         reloadCustoms();                                         // the card may have been edited over USB, or swapped
+        loadArtistSlots();                                       // RecipeLab Plus: the Photographer slots saved for this model
         int last = library.indexOfCustom(prefs.getString("customRecipe", null));
         if (last >= 0) recipe = last;
         lastPreviewLog = ""; origFlat = null;
@@ -492,6 +502,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        artistCancel = true;                                     // a Photographer scan stops with the app; its first scan stays on file
         stopRun(false);                                          // a run cannot outlive the camera it shoots with
         stopTransfer();                                          // leaving the app stops Transfer to phone: hotspot off, auto power-off back
         closeMenu();
@@ -624,7 +635,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 break;
             }
         }
-        String tagErr = msg == null ? ArtistTag.write(library.get(recipe), edited()) : null;   // RecipeLab Plus: EXIF Artist
+        String tagErr = msg == null ? ArtistTag.write(library.get(recipe), edited(), ArtistSlots.lookup(madeOn(), artistSaved)) : null;   // RecipeLab Plus: EXIF Artist
         if (written > 0) NativeBackup.sync();                    // Backup_sync_all is void: nothing to catch, nothing to report
         boolean ok = msg == null;
         if (ok) log(CardLog.WRITE, CardLog.written(what, ws));
@@ -840,7 +851,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     private void renderMenu() {
-        if (menuPage == PAGE_ABOUT) menu.setPage(DevTools.aboutTitle(), DevTools.about(versionName(), KeyProbe.prop("model.name"),
+        if (menuPage == PAGE_ARTIST) menu.setPage(ArtistSlots.title(), ArtistSlots.page(artistStep, madeOn(), artistCurrent(), artistFound, artistCount,
+                artistDone, artistTotal, artistSlotCount, artistProblem), Keys.hints(artistHints(), caps));
+        else if (menuPage == PAGE_ABOUT) menu.setPage(DevTools.aboutTitle(), DevTools.about(versionName(), KeyProbe.prop("model.name"),
                 KeyProbe.firmware(), KeyProbe.prop("version.platform")), DevTools.aboutFooter(), Keys.hints(Keys.H_PAGE, caps));
         else if (menuPage == PAGE_TRANSFER && transfer != null) menu.setTransfer(transferSync ? DevTools.syncTitle() : DevTools.transferTitle(),
                 DevTools.transferPage(transfer.state(), transfer.stats(), transfer.rate(), transferSync), Keys.hints(Keys.H_TRANSFER, caps));
@@ -888,6 +901,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 case DevTools.APP_PANEL: case DevTools.APP_LANG: stepMenuValue(+1); break;
                 case DevTools.APP_RESET: closeMenu(); askReset(); break;
                 case DevTools.APP_REPORT: closeMenu(); saveReport(); break;
+                case DevTools.APP_ARTIST: openArtist(); break;
                 case DevTools.APP_ABOUT: menuPage = PAGE_ABOUT; renderMenu(); break;
                 case DevTools.APP_DEV: menuLevel = DevTools.LEVEL_DEV; menuSel = 0; renderMenu(); break;
             }
@@ -920,6 +934,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     /** keys while a menu is up: MENU goes back a level (a page back to its menu, the developer menu back to the app menu), then closes */
     private boolean menuKey(int sc) {
+        if (menuPage == PAGE_ARTIST) return artistKey(sc);
         if (menuPage != PAGE_ROWS) {
             if (isMenu(sc)) swallowMenuUp = true;
             if (isMenu(sc) || sc == K_ENTER) { menuPage = PAGE_ROWS; renderMenu(); }
@@ -938,6 +953,196 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
                 return true;
         }
         return true;
+    }
+
+    // ------------------------------------------------------------ RecipeLab Plus: the Photographer tag setup (read-only scans)
+    /** the per-model file of found Photographer slots, on the card (app data is a ramdisk) */
+    private static File artistFile() { File d = CardLog.reportDir(cardRoot()); return d == null ? null : new File(d, ArtistSlots.FILE); }
+    /** the toggle way's first scan, kept while the person is in the camera menu */
+    private File artistBeforeFile() { return new File(getFilesDir(), "artist-before.bin"); }
+
+    private void loadArtistSlots() {
+        ArtistSlots.Saved saved = new ArtistSlots.Saved();
+        try {
+            File f = artistFile();
+            if (f != null && f.isFile()) {
+                byte[] b = new byte[(int) Math.min(f.length(), 64 * 1024)];
+                FileInputStream in = new FileInputStream(f);
+                try { int n = 0, r; while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r; } finally { in.close(); }
+                saved = ArtistSlots.parse(new String(b, "UTF-8"));
+            }
+        } catch (Throwable t) { log(CardLog.FAIL, "artist slots: " + t); }
+        artistSaved = saved.entries; artistNewerFile = saved.newer();
+    }
+
+    /** the slots ArtistTag uses on this body now: saved, else built-in, else null */
+    private ArtistSlots.Slots artistCurrent() { return ArtistSlots.lookup(madeOn(), artistSaved); }
+
+    private int artistHints() {
+        if (artistBusy) return Keys.H_ARTIST_BUSY;
+        switch (artistStep) {
+            case ArtistSlots.STEP_CONFIRM: return Keys.H_ARTIST_CONFIRM;
+            case ArtistSlots.STEP_NONE: return Keys.H_ARTIST_NEXT;
+            case ArtistSlots.STEP_TOGGLE: return Keys.H_ARTIST_TOGGLE;
+            case ArtistSlots.STEP_SAVED: return Keys.H_PAGE;
+            default: return Keys.H_ARTIST_START;
+        }
+    }
+
+    /** the app menu row: the page opens where the person left it (the first scan of the toggle way still on file), else at the start */
+    private void openArtist() {
+        loadArtistSlots();
+        artistFound = null; artistProblem = null; artistCount = 0;
+        artistStep = artistBeforeFile().isFile() ? ArtistSlots.STEP_TOGGLE : ArtistSlots.STEP_START;
+        menuPage = PAGE_ARTIST; renderMenu();
+    }
+
+    private boolean artistKey(int sc) {
+        if (artistBusy) {                                         // a scan is running: MENU stops it, nothing else
+            if (isMenu(sc)) { swallowMenuUp = true; artistCancel = true; }
+            return true;
+        }
+        if (isMenu(sc)) {
+            swallowMenuUp = true;
+            if (artistStep == ArtistSlots.STEP_CONFIRM) { artistFound = null; artistStep = ArtistSlots.STEP_START; artistProblem = Lang.t("artist_stopped"); renderMenu(); }
+            else { menuPage = PAGE_ROWS; renderMenu(); }
+            return true;
+        }
+        switch (artistStep) {
+            case ArtistSlots.STEP_START: if (sc == K_ENTER) artistScan(ArtistSlots.STEP_START); return true;
+            case ArtistSlots.STEP_MARKER: if (sc == K_ENTER) artistScan(ArtistSlots.STEP_MARKER); return true;
+            case ArtistSlots.STEP_CONFIRM: if (sc == K_ENTER) artistSave(); return true;
+            case ArtistSlots.STEP_SAVED: if (sc == K_ENTER) { menuPage = PAGE_ROWS; renderMenu(); } return true;
+            case ArtistSlots.STEP_NONE: case ArtistSlots.STEP_TOGGLE:
+                if (sc == K_LEFT || sc == K_RIGHT) { artistStep = ArtistSlots.STEP_MARKER; artistProblem = null; renderMenu(); }
+                else if (sc == K_ENTER) artistScan(artistStep);
+                else if (isTrash(sc) && artistStep == ArtistSlots.STEP_TOGGLE) {
+                    artistBeforeFile().delete();                 // the app's own scratch file, not the person's
+                    artistStep = ArtistSlots.STEP_START; artistProblem = null; renderMenu();
+                }
+                return true;
+        }
+        return true;
+    }
+
+    /**
+     * One read-only scan on a worker thread, by the step it starts from: START the automatic way, NONE the toggle way's
+     * first scan (kept on file), TOGGLE its second (compared with the first), MARKER the typed marker. Never writes a slot.
+     */
+    private void artistScan(final int from) {
+        if (artistBusy) return;
+        final String model = madeOn();
+        TreeMap<Integer, byte[]> before0 = null;
+        if (from == ArtistSlots.STEP_TOGGLE) {
+            try {
+                FileInputStream in = new FileInputStream(artistBeforeFile());
+                try { before0 = ArtistSlots.readSnapshot(new java.io.BufferedInputStream(in), model); } finally { in.close(); }
+            } catch (Throwable t) { before0 = null; }
+            if (before0 == null) { artistBeforeFile().delete(); artistStep = ArtistSlots.STEP_NONE; artistProblem = Lang.t("artist_no_first"); renderMenu(); return; }
+        }
+        final TreeMap<Integer, byte[]> before = before0;
+        artistBusy = true; artistCancel = false; artistProblem = null; artistDone = 0; artistTotal = 1; artistSlotCount = 0;
+        final int stepWas = artistStep;
+        artistStep = ArtistSlots.STEP_SCANNING; renderMenu();
+        final ArtistSlots.Store store = new ArtistSlots.Store() {
+            public byte[] read(int id) { try { return NativeBackup.read(id); } catch (Throwable t) { return null; } }
+        };
+        final ArtistSlots.Progress progress = new ArtistSlots.Progress() {
+            long shown;
+            public void at(final int done, final int total, final int slots) {
+                long now = SystemClock.uptimeMillis();
+                if (now - shown < 250 && done < total) return;
+                shown = now;
+                handler.post(new Runnable() { public void run() {
+                    artistDone = done; artistTotal = total; artistSlotCount = slots;
+                    if (menuOpen && menuPage == PAGE_ARTIST && artistBusy) renderMenu();
+                } });
+            }
+            public boolean cancelled() { return artistCancel; }
+        };
+        new Thread(new Runnable() { public void run() {
+            ArtistSlots.Result result = null; String problem = null; int next = stepWas;
+            try {
+                long t0 = SystemClock.uptimeMillis();
+                TreeMap<Integer, byte[]> all = before != null ? ArtistSlots.rescan(store, before.keySet(), progress) : ArtistSlots.scan(store, progress);
+                if (all == null) problem = Lang.t("artist_stopped");
+                else if (from == ArtistSlots.STEP_START) {
+                    result = ArtistSlots.byPattern(all, recentArtist());
+                    next = result.found != null ? ArtistSlots.STEP_CONFIRM : ArtistSlots.STEP_NONE;
+                } else if (from == ArtistSlots.STEP_NONE) {
+                    OutputStream o = new BufferedOutputStream(new FileOutputStream(artistBeforeFile()));
+                    try { ArtistSlots.writeSnapshot(o, model, all); } finally { o.close(); }
+                    next = ArtistSlots.STEP_TOGGLE;
+                } else if (from == ArtistSlots.STEP_TOGGLE) {
+                    result = ArtistSlots.byToggle(before, all);
+                    artistBeforeFile().delete();
+                    next = result.found != null ? ArtistSlots.STEP_CONFIRM : ArtistSlots.STEP_NONE;
+                } else {
+                    result = ArtistSlots.byMarker(all);
+                    next = result.found != null ? ArtistSlots.STEP_CONFIRM : ArtistSlots.STEP_MARKER;
+                    if (result.found == null) problem = Lang.t("artist_not_found");
+                }
+                log(CardLog.INFO, "artist scan " + from + ": " + (all == null ? "stopped" : all.size() + " slots in " + (SystemClock.uptimeMillis() - t0) + " ms, "
+                    + (result == null ? "kept" : result.found != null ? String.valueOf(result.found) : result.count + " sets")));
+            } catch (Throwable t) { problem = Lang.t("artist_failed", String.valueOf(t)); }
+            final ArtistSlots.Result r = result; final String p = problem; final int n = next;
+            handler.post(new Runnable() { public void run() {
+                artistBusy = false; artistProblem = p;
+                artistFound = r == null ? null : r.found;
+                artistCount = r == null ? 0 : r.count;
+                artistStep = artistFound != null ? ArtistSlots.STEP_CONFIRM : n;
+                if (menuOpen && menuPage == PAGE_ARTIST) renderMenu();
+            } });
+        } }).start();
+    }
+
+    /** the EXIF Artist of the newest photos on the card (the first that has one), or null */
+    private static String recentArtist() {
+        File root = cardRoot();
+        if (root == null) return null;
+        File[] folders = new File(root, "DCIM").listFiles();
+        if (folders == null) return null;
+        List<File> jpegs = new ArrayList<File>();
+        for (File d : folders) {
+            File[] fs = d.isDirectory() ? d.listFiles() : null;
+            if (fs != null) for (File f : fs) if (f.getName().toUpperCase().endsWith(".JPG")) jpegs.add(f);
+        }
+        java.util.Collections.sort(jpegs, new java.util.Comparator<File>() {
+            public int compare(File a, File b) { long x = a.lastModified(), y = b.lastModified(); return x < y ? 1 : x > y ? -1 : 0; }
+        });
+        for (int i = 0; i < jpegs.size() && i < 5; i++) {
+            try {
+                RandomAccessFile io = new RandomAccessFile(jpegs.get(i), "r");
+                try {
+                    byte[] head = new byte[(int) Math.min(ExifDates.HEAD, io.length())];
+                    io.readFully(head);
+                    String a = ExifDates.artist(head);
+                    if (a != null) return a;
+                } finally { io.close(); }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    /** the confirm page's centre: the found slots join the per-model file (nothing is written to the camera here) */
+    private void artistSave() {
+        if (artistFound == null) return;
+        String model = madeOn();
+        File f = artistFile();
+        if (model == null || model.length() == 0) { artistProblem = Lang.t("artist_failed", "unknown model"); renderMenu(); return; }
+        if (f == null) { artistProblem = Lang.t("artist_need_card"); renderMenu(); return; }
+        loadArtistSlots();
+        if (artistNewerFile) { artistProblem = Lang.t("artist_newer"); renderMenu(); return; }
+        ArtistSlots.Slots s = artistFound.forModel(model);
+        try {
+            File d = f.getParentFile();
+            if (!d.isDirectory() && !d.mkdirs()) throw new java.io.IOException("cannot create " + d);
+            FileOutputStream o = new FileOutputStream(f);
+            try { o.write(ArtistSlots.serialize(ArtistSlots.with(artistSaved, s)).getBytes("UTF-8")); } finally { o.close(); }
+            log(CardLog.INFO, "artist slots saved: " + s);
+        } catch (Throwable t) { artistProblem = Lang.t("artist_failed", String.valueOf(t)); renderMenu(); return; }
+        loadArtistSlots();
+        artistFound = null; artistProblem = null; artistStep = ArtistSlots.STEP_SAVED; renderMenu();
     }
 
     // ------------------------------------------------------------ Picture profile: the root helper writes the ISP
